@@ -23,6 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "ssd1306.h"
+#include "usbd_cdc_if.h"
 #include <stdio.h>
 
 /* USER CODE END Includes */
@@ -51,6 +52,7 @@ I2C_HandleTypeDef hi2c1;
 SPI_HandleTypeDef hspi1;
 
 TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim3;
 
 UART_HandleTypeDef huart1;
 
@@ -58,6 +60,8 @@ UART_HandleTypeDef huart1;
 #define ADC_BUFFER_SIZE 100
 uint16_t adc_buffer[ADC_BUFFER_SIZE];
 volatile uint16_t latest_adc_value = 0;
+volatile uint8_t update_lcd_flag = 0;
+volatile uint8_t update_usb_flag = 0;
 
 /* USER CODE END PV */
 
@@ -70,6 +74,7 @@ static void MX_I2C1_Init(void);
 static void MX_SPI1_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_USART1_UART_Init(void);
+static void MX_TIM3_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -115,6 +120,7 @@ int main(void)
   MX_TIM2_Init();
   MX_USART1_UART_Init();
   MX_USB_Device_Init();
+  MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
   SSD1306_Init(&hi2c1);
   SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
@@ -123,6 +129,12 @@ int main(void)
   
   // Start ADC DMA
   HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, ADC_BUFFER_SIZE);
+  
+  // Start TIM2 for LCD updates
+  HAL_TIM_Base_Start_IT(&htim2);
+  
+  // Start TIM3 for USB updates
+  HAL_TIM_Base_Start_IT(&htim3);
 
   /* USER CODE END 2 */
 
@@ -133,27 +145,29 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    static uint32_t last_update = 0;
-    
-    // Update LCD and USB only every 1000ms
-    if (HAL_GetTick() - last_update >= 1000) {
-        last_update = HAL_GetTick();
+    // Check for LCD update flag from TIM2 interrupt
+    if (update_lcd_flag) {
+        update_lcd_flag = 0;  // Clear flag
         
-        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-        CDC_Transmit_FS((uint8_t*)"Crikey\r\n", 8);
-    
-		// Update LCD
-		static uint32_t counter = 0;
-		char buffer[20];
-		SSD1306_Clear();
-		SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
-		sprintf(buffer, "ADC: %d", latest_adc_value);
-		SSD1306_WriteString(0, 8, buffer);
-		sprintf(buffer, "Count: %lu", counter++);
-		SSD1306_WriteString(0, 16, buffer);
-		SSD1306_UpdateScreen();
+        // Update LCD
+        static uint32_t counter = 0;
+        char buffer[20];
+        SSD1306_Clear();
+        SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
+        sprintf(buffer, "ADC: %d", latest_adc_value);
+        SSD1306_WriteString(0, 8, buffer);
+        sprintf(buffer, "Count: %lu", counter++);
+        SSD1306_WriteString(0, 16, buffer);
+        SSD1306_UpdateScreen();
     }
-    // Main loop now free for ADC/signal processing
+    
+    // Check for USB update flag from TIM3 interrupt
+    if (update_usb_flag) {
+        update_usb_flag = 0;  // Clear flag
+        CDC_Transmit_FS((uint8_t*)"Crikey\r\n", 8);
+    }
+    
+    // Main loop now completely free - LCD/USB updates via timer interrupts
   }
   /* USER CODE END 3 */
 }
@@ -368,16 +382,16 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 0;
+  htim2.Init.Prescaler = 64000-1;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 4294967295;
+  htim2.Init.Period = 42-1;      // 1kHz/42 ≈ 24Hz
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
   {
     Error_Handler();
   }
-  sSlaveConfig.SlaveMode = TIM_SLAVEMODE_EXTERNAL1;
+  sSlaveConfig.SlaveMode = TIM_SLAVEMODE_DISABLE;
   sSlaveConfig.InputTrigger = TIM_TS_ITR0;
   if (HAL_TIM_SlaveConfigSynchro(&htim2, &sSlaveConfig) != HAL_OK)
   {
@@ -392,6 +406,52 @@ static void MX_TIM2_Init(void)
   /* USER CODE BEGIN TIM2_Init 2 */
 
   /* USER CODE END TIM2_Init 2 */
+
+}
+
+/**
+  * @brief TIM3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM3_Init(void)
+{
+
+  /* USER CODE BEGIN TIM3_Init 0 */
+
+  /* USER CODE END TIM3_Init 0 */
+
+  TIM_SlaveConfigTypeDef sSlaveConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM3_Init 1 */
+
+  /* USER CODE END TIM3_Init 1 */
+  htim3.Instance = TIM3;
+  htim3.Init.Prescaler = 64000-1;
+  htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim3.Init.Period = 1000-1;
+  htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sSlaveConfig.SlaveMode = TIM_SLAVEMODE_DISABLE;
+  sSlaveConfig.InputTrigger = TIM_TS_ITR1;
+  if (HAL_TIM_SlaveConfigSynchro(&htim3, &sSlaveConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM3_Init 2 */
+
+  /* USER CODE END TIM3_Init 2 */
 
 }
 
@@ -493,6 +553,7 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+/* USER CODE BEGIN 4 */
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
     if (hadc->Instance == ADC1) {
         latest_adc_value = adc_buffer[ADC_BUFFER_SIZE - 1];
@@ -502,6 +563,16 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc) {
     if (hadc->Instance == ADC1) {
         latest_adc_value = adc_buffer[ADC_BUFFER_SIZE/2 - 1];
+    }
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
+    if (htim->Instance == TIM2) {
+        update_lcd_flag = 1;
+        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    }
+    else if (htim->Instance == TIM3) {
+        update_usb_flag = 1;
     }
 }
 

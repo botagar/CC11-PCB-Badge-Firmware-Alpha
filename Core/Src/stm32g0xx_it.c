@@ -22,6 +22,8 @@
 #include "stm32g0xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+extern TIM_HandleTypeDef htim2;
+extern TIM_HandleTypeDef htim3;
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -185,5 +187,14 @@ void ADC1_COMP_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
+void TIM2_IRQHandler(void)
+{
+  HAL_TIM_IRQHandler(&htim2);
+}
+
+void TIM3_TIM4_IRQHandler(void)
+{
+  HAL_TIM_IRQHandler(&htim3);
+}
 
 /* USER CODE END 1 */

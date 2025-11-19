@@ -55,6 +55,8 @@ void USB_UCPD1_2_IRQHandler(void);
 void DMA1_Channel1_IRQHandler(void);
 void ADC1_COMP_IRQHandler(void);
 /* USER CODE BEGIN EFP */
+void TIM2_IRQHandler(void);
+void TIM3_TIM4_IRQHandler(void);
 
 /* USER CODE END EFP */
 
