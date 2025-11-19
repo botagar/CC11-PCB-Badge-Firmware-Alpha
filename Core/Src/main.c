@@ -151,13 +151,14 @@ int main(void)
         
         // Update LCD
         static uint32_t counter = 0;
-        char buffer[20];
+        char adc_buffer[20];
+        char count_buffer[20];
         SSD1306_Clear();
         SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
-        sprintf(buffer, "ADC: %d", latest_adc_value);
-        SSD1306_WriteString(0, 8, buffer);
-        sprintf(buffer, "Count: %lu", counter++);
-        SSD1306_WriteString(0, 16, buffer);
+        sprintf(adc_buffer, "ADC: %d", latest_adc_value);
+        SSD1306_WriteString(0, 8, adc_buffer);
+        sprintf(count_buffer, "Count: %lu", counter++);
+        SSD1306_WriteString(0, 16, count_buffer);
         SSD1306_UpdateScreen();
     }
     
