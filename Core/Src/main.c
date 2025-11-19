@@ -124,19 +124,26 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-    CDC_Transmit_FS((uint8_t*)"Crikey\r\n", 8);
+    static uint32_t last_update = 0;
     
-    // Update LCD
-    static uint32_t counter = 0;
-    char buffer[20];
-    SSD1306_Clear();
-    SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
-    SSD1306_WriteString(0, 8, "Badge Ready!");
-    sprintf(buffer, "Count: %lu", counter++);
-    SSD1306_WriteString(0, 16, buffer);
-    SSD1306_UpdateScreen();
-    HAL_Delay(1000);
+    // Update LCD and USB only every 1000ms
+    if (HAL_GetTick() - last_update >= 1000) {
+        last_update = HAL_GetTick();
+        
+        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+        CDC_Transmit_FS((uint8_t*)"Crikey\r\n", 8);
+    
+		// Update LCD
+		static uint32_t counter = 0;
+		char buffer[20];
+		SSD1306_Clear();
+		SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
+		SSD1306_WriteString(0, 8, "Badge Ready!");
+		sprintf(buffer, "Count: %lu", counter++);
+		SSD1306_WriteString(0, 16, buffer);
+		SSD1306_UpdateScreen();
+    }
+    // Main loop now free for ADC/signal processing
   }
   /* USER CODE END 3 */
 }
