@@ -63,6 +63,11 @@ volatile uint16_t latest_adc_value = 0;
 volatile uint8_t update_lcd_flag = 0;
 volatile uint8_t update_usb_flag = 0;
 
+// ADC graphing (1 second = 128 samples at 24Hz)
+#define GRAPH_SAMPLES 128
+uint16_t graph_buffer[GRAPH_SAMPLES];
+uint8_t graph_index = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -149,17 +154,48 @@ int main(void)
     if (update_lcd_flag) {
         update_lcd_flag = 0;  // Clear flag
         
-        // Update LCD
-        static uint32_t counter = 0;
-        char adc_buffer[20];
-        char count_buffer[20];
-        SSD1306_Clear();
-        SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
-        sprintf(adc_buffer, "ADC: %d", latest_adc_value);
-        SSD1306_WriteString(0, 8, adc_buffer);
-        sprintf(count_buffer, "Count: %lu", counter++);
-        SSD1306_WriteString(0, 16, count_buffer);
-        SSD1306_UpdateScreen();
+        // Add current ADC value to graph buffer
+        graph_buffer[graph_index] = latest_adc_value;
+        graph_index = (graph_index + 1) % GRAPH_SAMPLES;
+        
+        // Update UI area (top 16 pixels) - less frequent
+        static uint32_t ui_counter = 0;
+        if (ui_counter++ % 6 == 0) {  // Update UI every 6th frame (~4Hz)
+            // Clear UI area only
+            for(int i = 0; i < SSD1306_WIDTH * 2; i++) {
+                SSD1306_Buffer[i] = 0;
+            }
+            
+            char adc_buffer[20];
+            static uint32_t counter = 0;
+            SSD1306_WriteString(0, 0, "ADC Graph");
+            sprintf(adc_buffer, "Val: %d", latest_adc_value);
+            SSD1306_WriteString(64, 0, adc_buffer);
+            
+            // Update UI region
+            SSD1306_UpdateRegion(0, 1);
+            counter++;
+        }
+        
+        // Clear graph area (bottom 16 pixels)
+        for(int i = SSD1306_WIDTH * 2; i < SSD1306_WIDTH * 4; i++) {
+            SSD1306_Buffer[i] = 0;
+        }
+        
+        // Draw ADC graph
+        for(int x = 0; x < GRAPH_SAMPLES - 1 && x < SSD1306_WIDTH - 1; x++) {
+            uint16_t val1 = graph_buffer[(graph_index + x) % GRAPH_SAMPLES];
+            uint16_t val2 = graph_buffer[(graph_index + x + 1) % GRAPH_SAMPLES];
+            
+            // Scale ADC values (0-4095) to graph height (16-31 pixels)
+            uint8_t y1 = 31 - ((val1 * 15) / 4095);
+            uint8_t y2 = 31 - ((val2 * 15) / 4095);
+            
+            SSD1306_DrawLine(x, y1, x + 1, y2);
+        }
+        
+        // Update graph region only
+        SSD1306_UpdateRegion(2, 3);
     }
     
     // Check for USB update flag from TIM3 interrupt

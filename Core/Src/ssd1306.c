@@ -1,8 +1,9 @@
 #include "ssd1306.h"
 #include <string.h>
+#include <stdlib.h>
 
 static I2C_HandleTypeDef *ssd1306_i2c;
-static uint8_t SSD1306_Buffer[SSD1306_WIDTH * SSD1306_HEIGHT / 8];
+uint8_t SSD1306_Buffer[SSD1306_WIDTH * SSD1306_HEIGHT / 8];
 
 static const uint8_t Font5x7[][5] = {
     {0x00, 0x00, 0x00, 0x00, 0x00}, // space
@@ -147,6 +148,39 @@ void SSD1306_UpdateScreen(void) {
         SSD1306_WriteCommand(0x00);
         SSD1306_WriteCommand(0x10);
         HAL_I2C_Mem_Write(ssd1306_i2c, SSD1306_I2C_ADDR, 0x40, 1, &SSD1306_Buffer[SSD1306_WIDTH*i], SSD1306_WIDTH, HAL_MAX_DELAY);
+    }
+}
+
+void SSD1306_UpdateRegion(uint8_t start_line, uint8_t end_line) {
+    for(uint8_t i = start_line; i <= end_line && i < 4; i++) {
+        SSD1306_WriteCommand(0xB0 + i);
+        SSD1306_WriteCommand(0x00);
+        SSD1306_WriteCommand(0x10);
+        HAL_I2C_Mem_Write(ssd1306_i2c, SSD1306_I2C_ADDR, 0x40, 1, &SSD1306_Buffer[SSD1306_WIDTH*i], SSD1306_WIDTH, HAL_MAX_DELAY);
+    }
+}
+
+void SSD1306_DrawLine(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1) {
+    int dx = abs(x1 - x0);
+    int dy = abs(y1 - y0);
+    int sx = (x0 < x1) ? 1 : -1;
+    int sy = (y0 < y1) ? 1 : -1;
+    int err = dx - dy;
+    
+    while(1) {
+        SSD1306_DrawPixel(x0, y0, 1);
+        
+        if(x0 == x1 && y0 == y1) break;
+        
+        int e2 = 2 * err;
+        if(e2 > -dy) {
+            err -= dy;
+            x0 += sx;
+        }
+        if(e2 < dx) {
+            err += dx;
+            y0 += sy;
+        }
     }
 }
 
