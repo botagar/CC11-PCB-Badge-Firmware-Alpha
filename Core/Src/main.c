@@ -22,6 +22,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "usbd_cdc_if.h"
 
 /* USER CODE END Includes */
 
@@ -119,6 +120,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    CDC_Transmit_FS((uint8_t*)"Crikey\r\n", 8);
     HAL_Delay(1000);
   }
   /* USER CODE END 3 */
