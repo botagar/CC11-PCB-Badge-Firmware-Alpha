@@ -610,6 +610,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     }
     else if (htim->Instance == TIM3) {
         update_usb_flag = 1;
+        // Send "Crikey" over USART every second
+        HAL_UART_Transmit(&huart1, (uint8_t*)"Crikey\r\n", 8, HAL_MAX_DELAY);
     }
 }
 
