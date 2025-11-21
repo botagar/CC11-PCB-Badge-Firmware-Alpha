@@ -68,6 +68,29 @@ volatile uint8_t update_usb_flag = 0;
 uint16_t graph_buffer[GRAPH_SAMPLES];
 uint8_t graph_index = 0;
 
+// Min/max tracking
+uint16_t signal_min = 4095, signal_max = 0;
+
+// 100Hz High-pass filter
+#define ADC_SAMPLE_RATE 2290000.0f
+#define HP_CUTOFF_HZ 100.0f
+#define HP_RC (1.0f / (2.0f * 3.14159f * HP_CUTOFF_HZ))
+#define HP_DT (1.0f / ADC_SAMPLE_RATE)
+#define HP_ALPHA (HP_RC / (HP_RC + HP_DT))
+static float hp_prev_input = 0;
+static float hp_prev_output = 0;
+
+// Filtered signal min/max
+float filtered_min = 0, filtered_max = 0;
+
+float highpass_filter_100hz(uint16_t input) {
+    float input_f = (float)input;
+    float output = HP_ALPHA * (hp_prev_output + input_f - hp_prev_input);
+    hp_prev_input = input_f;
+    hp_prev_output = output;
+    return output;
+}
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -158,6 +181,10 @@ int main(void)
         graph_buffer[graph_index] = latest_adc_value;
         graph_index = (graph_index + 1) % GRAPH_SAMPLES;
         
+        // Track min/max
+        if (latest_adc_value < signal_min) signal_min = latest_adc_value;
+        if (latest_adc_value > signal_max) signal_max = latest_adc_value;
+        
         // Update UI area (top 16 pixels) - less frequent
         static uint32_t ui_counter = 0;
         if (ui_counter++ % 6 == 0) {  // Update UI every 6th frame (~4Hz)
@@ -168,9 +195,15 @@ int main(void)
             
             char adc_buffer[20];
             static uint32_t counter = 0;
-            SSD1306_WriteString(0, 0, "ADC Graph");
-            sprintf(adc_buffer, "Val: %d", latest_adc_value);
-            SSD1306_WriteString(64, 0, adc_buffer);
+            sprintf(adc_buffer, "%d:%d", (int)filtered_min, (int)filtered_max);
+            SSD1306_WriteString(0, 0, adc_buffer);
+            
+            // Reset min/max every second (24 updates)
+            if (++counter >= 24) {
+                counter = 0;
+                filtered_min = 0;
+                filtered_max = 0;
+            }
             
             // Update UI region
             SSD1306_UpdateRegion(0, 1);
@@ -594,12 +627,22 @@ static void MX_GPIO_Init(void)
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
     if (hadc->Instance == ADC1) {
         latest_adc_value = adc_buffer[ADC_BUFFER_SIZE - 1];
+        
+        // Apply filter and track min/max
+        float filtered_value = highpass_filter_100hz(latest_adc_value);
+        if (filtered_value < filtered_min) filtered_min = filtered_value;
+        if (filtered_value > filtered_max) filtered_max = filtered_value;
     }
 }
 
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc) {
     if (hadc->Instance == ADC1) {
         latest_adc_value = adc_buffer[ADC_BUFFER_SIZE/2 - 1];
+        
+        // Apply filter and track min/max
+        float filtered_value = highpass_filter_100hz(latest_adc_value);
+        if (filtered_value < filtered_min) filtered_min = filtered_value;
+        if (filtered_value > filtered_max) filtered_max = filtered_value;
     }
 }
 
