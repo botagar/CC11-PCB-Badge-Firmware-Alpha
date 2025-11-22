@@ -84,12 +84,20 @@ static float hp_prev_output = 0;
 // Filtered signal min/max
 float filtered_min = 0, filtered_max = 0;
 
-// Sliding window for min/max (1 second at ~2.29MHz = ~2.29M samples, downsample to 1000)
-#define MINMAX_WINDOW_SIZE 1000
-float minmax_buffer[MINMAX_WINDOW_SIZE] = {0};
-uint16_t minmax_index = 0;
-uint16_t minmax_counter = 0;
-uint16_t minmax_filled = 0;
+// Trigger system for UART capture
+#define TRIGGER_THRESHOLD 20.0f
+#define CAPTURE_BUFFER_SIZE 128
+#define TRIGGER_WAIT 0
+#define TRIGGER_TRIGGERED 1
+#define TRIGGER_CAPTURING 2
+#define TRIGGER_COMPLETE 3
+
+volatile int trigger_state = TRIGGER_WAIT;
+float capture_buffer[CAPTURE_BUFFER_SIZE];
+uint8_t capture_index = 0;
+uint8_t stable_count = 0;
+uint32_t trigger_count = 0;  // Count of triggers started
+uint32_t complete_count = 0; // Count of completed captures
 
 float highpass_filter_100hz(uint16_t input) {
     float input_f = (float)input;
@@ -103,6 +111,43 @@ void update_sliding_minmax(float filtered_value) {
     // Simple min/max tracking - update immediately
     if (filtered_value < filtered_min) filtered_min = filtered_value;
     if (filtered_value > filtered_max) filtered_max = filtered_value;
+}
+
+void process_trigger(float filtered_value) {
+    switch (trigger_state) {
+        case TRIGGER_WAIT:
+            if (filtered_value > TRIGGER_THRESHOLD || filtered_value < -TRIGGER_THRESHOLD) {
+                trigger_state = TRIGGER_TRIGGERED;
+                trigger_count++;  // Count trigger started
+                capture_index = 0;
+                stable_count = 0;
+            }
+            break;
+            
+        case TRIGGER_TRIGGERED:
+        case TRIGGER_CAPTURING:
+            trigger_state = TRIGGER_CAPTURING;
+            if (capture_index < CAPTURE_BUFFER_SIZE) {
+                capture_buffer[capture_index] = filtered_value;
+                capture_index++;
+            }
+            
+            // Check for signal stabilization
+            if (filtered_value <= TRIGGER_THRESHOLD && filtered_value >= -TRIGGER_THRESHOLD) {
+                stable_count++;
+                if (stable_count >= 10 || capture_index >= CAPTURE_BUFFER_SIZE) {
+                    trigger_state = TRIGGER_COMPLETE;
+                    complete_count++;  // Count completion
+                }
+            } else {
+                stable_count = 0;
+            }
+            break;
+            
+        case TRIGGER_COMPLETE:
+            // Stay in complete state - will be reset by display update
+            break;
+    }
 }
 
 /* USER CODE END PV */
@@ -205,8 +250,21 @@ int main(void)
             
             char adc_buffer[20];
             static uint32_t reset_counter = 0;
-            sprintf(adc_buffer, "%d:%d", (int)filtered_min, (int)filtered_max);
+            
+            sprintf(adc_buffer, "%d:%d %lu/%lu", (int)filtered_min, (int)filtered_max, complete_count, trigger_count);
             SSD1306_WriteString(0, 0, adc_buffer);
+            
+            // Reset trigger state if complete
+            if (trigger_state == 3) {
+                trigger_state = 0;  // Force back to WAIT
+            }
+            
+            // Reset min/max every 24 updates (1 second at 24Hz)
+            if (++reset_counter >= 24) {
+                reset_counter = 0;
+                filtered_min = 0;
+                filtered_max = 0;
+            }
             
             // Reset min/max every 24 updates (1 second)
             if (++reset_counter >= 24) {
@@ -644,6 +702,7 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
         float filtered_value = highpass_filter_100hz(latest_adc_value);
         latest_filtered_value = filtered_value;
         update_sliding_minmax(filtered_value);
+        process_trigger(filtered_value);
     }
 }
 
@@ -655,6 +714,7 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc) {
         float filtered_value = highpass_filter_100hz(latest_adc_value);
         latest_filtered_value = filtered_value;
         update_sliding_minmax(filtered_value);
+        process_trigger(filtered_value);
     }
 }
 
