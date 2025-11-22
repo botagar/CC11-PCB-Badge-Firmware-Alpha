@@ -85,8 +85,8 @@ static float hp_prev_output = 0;
 float filtered_min = 0, filtered_max = 0;
 
 // Trigger system for UART capture
-#define TRIGGER_THRESHOLD 20.0f
-#define CAPTURE_BUFFER_SIZE 128
+#define TRIGGER_THRESHOLD 50.0f
+#define CAPTURE_BUFFER_SIZE 128  // Reduced for faster capture completion
 #define TRIGGER_WAIT 0
 #define TRIGGER_TRIGGERED 1
 #define TRIGGER_CAPTURING 2
@@ -120,7 +120,6 @@ void process_trigger(float filtered_value) {
                 trigger_state = TRIGGER_TRIGGERED;
                 trigger_count++;  // Count trigger started
                 capture_index = 0;
-                stable_count = 0;
             }
             break;
             
@@ -130,17 +129,12 @@ void process_trigger(float filtered_value) {
             if (capture_index < CAPTURE_BUFFER_SIZE) {
                 capture_buffer[capture_index] = filtered_value;
                 capture_index++;
-            }
-            
-            // Check for signal stabilization
-            if (filtered_value <= TRIGGER_THRESHOLD && filtered_value >= -TRIGGER_THRESHOLD) {
-                stable_count++;
-                if (stable_count >= 10 || capture_index >= CAPTURE_BUFFER_SIZE) {
+                
+                // Complete when buffer is full
+                if (capture_index >= CAPTURE_BUFFER_SIZE) {
                     trigger_state = TRIGGER_COMPLETE;
                     complete_count++;  // Count completion
                 }
-            } else {
-                stable_count = 0;
             }
             break;
             
@@ -282,19 +276,46 @@ int main(void)
             SSD1306_Buffer[i] = 0;
         }
         
-        // Draw filtered signal graph
-        for(int x = 0; x < GRAPH_SAMPLES - 1 && x < SSD1306_WIDTH - 1; x++) {
-            float val1 = graph_buffer[(graph_index + x) % GRAPH_SAMPLES];
-            float val2 = graph_buffer[(graph_index + x + 1) % GRAPH_SAMPLES];
+        // Draw captured waveform or continuous filtered signal
+        if (trigger_state == TRIGGER_COMPLETE && capture_index > 1) {
+            // Show captured trigger waveform
+            float capture_min = capture_buffer[0];
+            float capture_max = capture_buffer[0];
             
-            // Scale using dynamic range from filtered min/max
-            float range = filtered_max - filtered_min;
-            if (range < 10) range = 10; // Minimum range to avoid division by zero
+            // Find min/max of captured data
+            for (int i = 1; i < capture_index; i++) {
+                if (capture_buffer[i] < capture_min) capture_min = capture_buffer[i];
+                if (capture_buffer[i] > capture_max) capture_max = capture_buffer[i];
+            }
             
-            uint8_t y1 = 31 - ((val1 - filtered_min) * 15 / range);
-            uint8_t y2 = 31 - ((val2 - filtered_min) * 15 / range);
+            float capture_range = capture_max - capture_min;
+            if (capture_range < 10) capture_range = 10;
             
-            SSD1306_DrawLine(x, y1, x + 1, y2);
+            // Draw captured waveform
+            for(int x = 0; x < capture_index - 1 && x < SSD1306_WIDTH - 1; x++) {
+                float val1 = capture_buffer[x];
+                float val2 = capture_buffer[x + 1];
+                
+                uint8_t y1 = 31 - ((val1 - capture_min) * 15 / capture_range);
+                uint8_t y2 = 31 - ((val2 - capture_min) * 15 / capture_range);
+                
+                SSD1306_DrawLine(x, y1, x + 1, y2);
+            }
+        } else {
+            // Show continuous filtered signal graph
+            for(int x = 0; x < GRAPH_SAMPLES - 1 && x < SSD1306_WIDTH - 1; x++) {
+                float val1 = graph_buffer[(graph_index + x) % GRAPH_SAMPLES];
+                float val2 = graph_buffer[(graph_index + x + 1) % GRAPH_SAMPLES];
+                
+                // Scale using dynamic range from filtered min/max
+                float range = filtered_max - filtered_min;
+                if (range < 10) range = 10; // Minimum range to avoid division by zero
+                
+                uint8_t y1 = 31 - ((val1 - filtered_min) * 15 / range);
+                uint8_t y2 = 31 - ((val2 - filtered_min) * 15 / range);
+                
+                SSD1306_DrawLine(x, y1, x + 1, y2);
+            }
         }
         
         // Update graph region only
