@@ -60,12 +60,13 @@ UART_HandleTypeDef huart1;
 #define ADC_BUFFER_SIZE 100
 uint16_t adc_buffer[ADC_BUFFER_SIZE];
 volatile uint16_t latest_adc_value = 0;
+volatile float latest_filtered_value = 0;
 volatile uint8_t update_lcd_flag = 0;
 volatile uint8_t update_usb_flag = 0;
 
 // ADC graphing (1 second = 128 samples at 24Hz)
 #define GRAPH_SAMPLES 128
-uint16_t graph_buffer[GRAPH_SAMPLES];
+float graph_buffer[GRAPH_SAMPLES];
 uint8_t graph_index = 0;
 
 // Min/max tracking
@@ -190,13 +191,9 @@ int main(void)
     if (update_lcd_flag) {
         update_lcd_flag = 0;  // Clear flag
         
-        // Add current ADC value to graph buffer
-        graph_buffer[graph_index] = latest_adc_value;
+        // Add current filtered value to graph buffer
+        graph_buffer[graph_index] = latest_filtered_value;
         graph_index = (graph_index + 1) % GRAPH_SAMPLES;
-        
-        // Track min/max
-        if (latest_adc_value < signal_min) signal_min = latest_adc_value;
-        if (latest_adc_value > signal_max) signal_max = latest_adc_value;
         
         // Update UI area (top 16 pixels) - less frequent
         static uint32_t ui_counter = 0;
@@ -227,14 +224,17 @@ int main(void)
             SSD1306_Buffer[i] = 0;
         }
         
-        // Draw ADC graph
+        // Draw filtered signal graph
         for(int x = 0; x < GRAPH_SAMPLES - 1 && x < SSD1306_WIDTH - 1; x++) {
-            uint16_t val1 = graph_buffer[(graph_index + x) % GRAPH_SAMPLES];
-            uint16_t val2 = graph_buffer[(graph_index + x + 1) % GRAPH_SAMPLES];
+            float val1 = graph_buffer[(graph_index + x) % GRAPH_SAMPLES];
+            float val2 = graph_buffer[(graph_index + x + 1) % GRAPH_SAMPLES];
             
-            // Scale ADC values (0-4095) to graph height (16-31 pixels)
-            uint8_t y1 = 31 - ((val1 * 15) / 4095);
-            uint8_t y2 = 31 - ((val2 * 15) / 4095);
+            // Scale using dynamic range from filtered min/max
+            float range = filtered_max - filtered_min;
+            if (range < 10) range = 10; // Minimum range to avoid division by zero
+            
+            uint8_t y1 = 31 - ((val1 - filtered_min) * 15 / range);
+            uint8_t y2 = 31 - ((val2 - filtered_min) * 15 / range);
             
             SSD1306_DrawLine(x, y1, x + 1, y2);
         }
@@ -642,6 +642,7 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
         
         // Apply filter and update sliding window min/max
         float filtered_value = highpass_filter_100hz(latest_adc_value);
+        latest_filtered_value = filtered_value;
         update_sliding_minmax(filtered_value);
     }
 }
@@ -652,6 +653,7 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc) {
         
         // Apply filter and update sliding window min/max
         float filtered_value = highpass_filter_100hz(latest_adc_value);
+        latest_filtered_value = filtered_value;
         update_sliding_minmax(filtered_value);
     }
 }
