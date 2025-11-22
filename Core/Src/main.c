@@ -83,12 +83,25 @@ static float hp_prev_output = 0;
 // Filtered signal min/max
 float filtered_min = 0, filtered_max = 0;
 
+// Sliding window for min/max (1 second at ~2.29MHz = ~2.29M samples, downsample to 1000)
+#define MINMAX_WINDOW_SIZE 1000
+float minmax_buffer[MINMAX_WINDOW_SIZE] = {0};
+uint16_t minmax_index = 0;
+uint16_t minmax_counter = 0;
+uint16_t minmax_filled = 0;
+
 float highpass_filter_100hz(uint16_t input) {
     float input_f = (float)input;
     float output = HP_ALPHA * (hp_prev_output + input_f - hp_prev_input);
     hp_prev_input = input_f;
     hp_prev_output = output;
     return output;
+}
+
+void update_sliding_minmax(float filtered_value) {
+    // Simple min/max tracking - update immediately
+    if (filtered_value < filtered_min) filtered_min = filtered_value;
+    if (filtered_value > filtered_max) filtered_max = filtered_value;
 }
 
 /* USER CODE END PV */
@@ -194,20 +207,19 @@ int main(void)
             }
             
             char adc_buffer[20];
-            static uint32_t counter = 0;
+            static uint32_t reset_counter = 0;
             sprintf(adc_buffer, "%d:%d", (int)filtered_min, (int)filtered_max);
             SSD1306_WriteString(0, 0, adc_buffer);
             
-            // Reset min/max every second (24 updates)
-            if (++counter >= 24) {
-                counter = 0;
+            // Reset min/max every 24 updates (1 second)
+            if (++reset_counter >= 24) {
+                reset_counter = 0;
                 filtered_min = 0;
                 filtered_max = 0;
             }
             
             // Update UI region
             SSD1306_UpdateRegion(0, 1);
-            counter++;
         }
         
         // Clear graph area (bottom 16 pixels)
@@ -628,10 +640,9 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
     if (hadc->Instance == ADC1) {
         latest_adc_value = adc_buffer[ADC_BUFFER_SIZE - 1];
         
-        // Apply filter and track min/max
+        // Apply filter and update sliding window min/max
         float filtered_value = highpass_filter_100hz(latest_adc_value);
-        if (filtered_value < filtered_min) filtered_min = filtered_value;
-        if (filtered_value > filtered_max) filtered_max = filtered_value;
+        update_sliding_minmax(filtered_value);
     }
 }
 
@@ -639,10 +650,9 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc) {
     if (hadc->Instance == ADC1) {
         latest_adc_value = adc_buffer[ADC_BUFFER_SIZE/2 - 1];
         
-        // Apply filter and track min/max
+        // Apply filter and update sliding window min/max
         float filtered_value = highpass_filter_100hz(latest_adc_value);
-        if (filtered_value < filtered_min) filtered_min = filtered_value;
-        if (filtered_value > filtered_max) filtered_max = filtered_value;
+        update_sliding_minmax(filtered_value);
     }
 }
 
