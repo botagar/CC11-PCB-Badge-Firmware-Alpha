@@ -6,7 +6,7 @@
   ******************************************************************************
   * @attention
   *
-  * Copyright (c) 2025 STMicroelectronics.
+  * Copyright (c) 2026 STMicroelectronics.
   * All rights reserved.
   *
   * This software is licensed under terms that can be found in the LICENSE file
@@ -22,9 +22,6 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "ssd1306.h"
-#include "usbd_cdc_if.h"
-#include <stdio.h>
 
 /* USER CODE END Includes */
 
@@ -56,95 +53,7 @@ SPI_HandleTypeDef hspi1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 
-USART_HandleTypeDef husart1;
-
 /* USER CODE BEGIN PV */
-#define ADC_BUFFER_SIZE 100
-uint16_t adc_buffer[ADC_BUFFER_SIZE];
-volatile uint16_t latest_adc_value = 0;
-volatile float latest_filtered_value = 0;
-volatile uint8_t update_lcd_flag = 0;
-volatile uint8_t update_usb_flag = 0;
-
-// ADC graphing (1 second = 128 samples at 24Hz)
-#define GRAPH_SAMPLES 128
-float graph_buffer[GRAPH_SAMPLES];
-uint8_t graph_index = 0;
-
-// Min/max tracking
-uint16_t signal_min = 4095, signal_max = 0;
-
-// High-pass filter for UART signals (1kHz cutoff)
-#define ADC_SAMPLE_RATE 2290000.0f
-#define HP_CUTOFF_HZ 1000.0f
-#define HP_RC (1.0f / (2.0f * 3.14159f * HP_CUTOFF_HZ))
-#define HP_DT (1.0f / ADC_SAMPLE_RATE)
-#define HP_ALPHA (HP_RC / (HP_RC + HP_DT))
-static float hp_prev_input = 0;
-static float hp_prev_output = 0;
-
-// Filtered signal min/max
-float filtered_min = 0, filtered_max = 0;
-
-// Trigger system for UART capture
-#define TRIGGER_THRESHOLD 50.0f
-#define CAPTURE_BUFFER_SIZE 128  // Reduced for faster capture completion
-#define TRIGGER_WAIT 0
-#define TRIGGER_TRIGGERED 1
-#define TRIGGER_CAPTURING 2
-#define TRIGGER_COMPLETE 3
-
-volatile int trigger_state = TRIGGER_WAIT;
-float capture_buffer[CAPTURE_BUFFER_SIZE];
-uint8_t capture_index = 0;
-uint8_t stable_count = 0;
-uint32_t trigger_count = 0;  // Count of triggers started
-uint32_t complete_count = 0; // Count of completed captures
-
-float highpass_filter_uart(uint16_t input) {
-    float input_f = (float)input;
-    float output = HP_ALPHA * (hp_prev_output + input_f - hp_prev_input);
-    hp_prev_input = input_f;
-    hp_prev_output = output;
-    return output;
-}
-
-void update_sliding_minmax(float filtered_value) {
-    // Simple min/max tracking - update immediately
-    if (filtered_value < filtered_min) filtered_min = filtered_value;
-    if (filtered_value > filtered_max) filtered_max = filtered_value;
-}
-
-void process_trigger(float filtered_value) {
-    switch (trigger_state) {
-        case TRIGGER_WAIT:
-            if (filtered_value > TRIGGER_THRESHOLD || filtered_value < -TRIGGER_THRESHOLD) {
-                trigger_state = TRIGGER_TRIGGERED;
-                trigger_count++;  // Count trigger started
-                capture_index = 0;
-            }
-            break;
-            
-        case TRIGGER_TRIGGERED:
-        case TRIGGER_CAPTURING:
-            trigger_state = TRIGGER_CAPTURING;
-            if (capture_index < CAPTURE_BUFFER_SIZE) {
-                capture_buffer[capture_index] = filtered_value;
-                capture_index++;
-                
-                // Complete when buffer is full
-                if (capture_index >= CAPTURE_BUFFER_SIZE) {
-                    trigger_state = TRIGGER_COMPLETE;
-                    complete_count++;  // Count completion
-                }
-            }
-            break;
-            
-        case TRIGGER_COMPLETE:
-            // Stay in complete state - will be reset by display update
-            break;
-    }
-}
 
 /* USER CODE END PV */
 
@@ -158,7 +67,6 @@ static void MX_SPI1_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_RTC_Init(void);
-static void MX_USART1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -205,21 +113,7 @@ int main(void)
   MX_USB_Device_Init();
   MX_TIM3_Init();
   MX_RTC_Init();
-  MX_USART1_Init();
   /* USER CODE BEGIN 2 */
-  SSD1306_Init(&hi2c1);
-  SSD1306_WriteString(0, 0, "CRIKEY CON 2026");
-  SSD1306_WriteString(0, 16, "Badge Ready!");
-  SSD1306_UpdateScreen();
-  
-  // Start ADC DMA
-  HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, ADC_BUFFER_SIZE);
-  
-  // Start TIM2 for LCD updates
-  HAL_TIM_Base_Start_IT(&htim2);
-  
-  // Start TIM3 for USB updates
-  HAL_TIM_Base_Start_IT(&htim3);
 
   /* USER CODE END 2 */
 
@@ -230,109 +124,6 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    // Check for LCD update flag from TIM2 interrupt
-    if (update_lcd_flag) {
-        update_lcd_flag = 0;  // Clear flag
-        
-        // Add current filtered value to graph buffer
-        graph_buffer[graph_index] = latest_filtered_value;
-        graph_index = (graph_index + 1) % GRAPH_SAMPLES;
-        
-        // Update UI area (top 16 pixels) - less frequent
-        static uint32_t ui_counter = 0;
-        if (ui_counter++ % 6 == 0) {  // Update UI every 6th frame (~4Hz)
-            // Clear UI area only
-            for(int i = 0; i < SSD1306_WIDTH * 2; i++) {
-                SSD1306_Buffer[i] = 0;
-            }
-            
-            char adc_buffer[20];
-            static uint32_t reset_counter = 0;
-            
-            sprintf(adc_buffer, "%d:%d %lu/%lu", (int)filtered_min, (int)filtered_max, complete_count, trigger_count);
-            SSD1306_WriteString(0, 0, adc_buffer);
-            
-            // Reset trigger state if complete
-            if (trigger_state == 3) {
-                trigger_state = 0;  // Force back to WAIT
-            }
-            
-            // Reset min/max every 24 updates (1 second at 24Hz)
-            if (++reset_counter >= 24) {
-                reset_counter = 0;
-                filtered_min = 0;
-                filtered_max = 0;
-            }
-            
-            // Reset min/max every 24 updates (1 second)
-            if (++reset_counter >= 24) {
-                reset_counter = 0;
-                filtered_min = 0;
-                filtered_max = 0;
-            }
-            
-            // Update UI region
-            SSD1306_UpdateRegion(0, 1);
-        }
-        
-        // Clear graph area (bottom 16 pixels)
-        for(int i = SSD1306_WIDTH * 2; i < SSD1306_WIDTH * 4; i++) {
-            SSD1306_Buffer[i] = 0;
-        }
-        
-        // Draw captured waveform or continuous filtered signal
-        if (trigger_state == TRIGGER_COMPLETE && capture_index > 1) {
-            // Show captured trigger waveform
-            float capture_min = capture_buffer[0];
-            float capture_max = capture_buffer[0];
-            
-            // Find min/max of captured data
-            for (int i = 1; i < capture_index; i++) {
-                if (capture_buffer[i] < capture_min) capture_min = capture_buffer[i];
-                if (capture_buffer[i] > capture_max) capture_max = capture_buffer[i];
-            }
-            
-            float capture_range = capture_max - capture_min;
-            if (capture_range < 10) capture_range = 10;
-            
-            // Draw captured waveform
-            for(int x = 0; x < capture_index - 1 && x < SSD1306_WIDTH - 1; x++) {
-                float val1 = capture_buffer[x];
-                float val2 = capture_buffer[x + 1];
-                
-                uint8_t y1 = 31 - ((val1 - capture_min) * 15 / capture_range);
-                uint8_t y2 = 31 - ((val2 - capture_min) * 15 / capture_range);
-                
-                SSD1306_DrawLine(x, y1, x + 1, y2);
-            }
-        } else {
-            // Show continuous filtered signal graph
-            for(int x = 0; x < GRAPH_SAMPLES - 1 && x < SSD1306_WIDTH - 1; x++) {
-                float val1 = graph_buffer[(graph_index + x) % GRAPH_SAMPLES];
-                float val2 = graph_buffer[(graph_index + x + 1) % GRAPH_SAMPLES];
-                
-                // Scale using dynamic range from filtered min/max
-                float range = filtered_max - filtered_min;
-                if (range < 10) range = 10; // Minimum range to avoid division by zero
-                
-                uint8_t y1 = 31 - ((val1 - filtered_min) * 15 / range);
-                uint8_t y2 = 31 - ((val2 - filtered_min) * 15 / range);
-                
-                SSD1306_DrawLine(x, y1, x + 1, y2);
-            }
-        }
-        
-        // Update graph region only
-        SSD1306_UpdateRegion(2, 3);
-    }
-    
-    // Check for USB update flag from TIM3 interrupt
-    if (update_usb_flag) {
-        update_usb_flag = 0;  // Clear flag
-        CDC_Transmit_FS((uint8_t*)"Crikey\r\n", 8);
-    }
-    
-    // Main loop now completely free - LCD/USB updates via timer interrupts
   }
   /* USER CODE END 3 */
 }
@@ -350,14 +141,19 @@ void SystemClock_Config(void)
   */
   HAL_PWREx_ControlVoltageScaling(PWR_REGULATOR_VOLTAGE_SCALE1);
 
+  /** Configure LSE Drive Capability
+  */
+  HAL_PWR_EnableBkUpAccess();
+  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
+
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE|RCC_OSCILLATORTYPE_LSE
                               |RCC_OSCILLATORTYPE_HSI48;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.HSI48State = RCC_HSI48_ON;
-  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV1;
@@ -660,54 +456,6 @@ static void MX_TIM3_Init(void)
 }
 
 /**
-  * @brief USART1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USART1_Init(void)
-{
-
-  /* USER CODE BEGIN USART1_Init 0 */
-
-  /* USER CODE END USART1_Init 0 */
-
-  /* USER CODE BEGIN USART1_Init 1 */
-
-  /* USER CODE END USART1_Init 1 */
-  husart1.Instance = USART1;
-  husart1.Init.BaudRate = 115200;
-  husart1.Init.WordLength = USART_WORDLENGTH_8B;
-  husart1.Init.StopBits = USART_STOPBITS_1;
-  husart1.Init.Parity = USART_PARITY_NONE;
-  husart1.Init.Mode = USART_MODE_TX_RX;
-  husart1.Init.CLKPolarity = USART_POLARITY_LOW;
-  husart1.Init.CLKPhase = USART_PHASE_1EDGE;
-  husart1.Init.CLKLastBit = USART_LASTBIT_DISABLE;
-  husart1.Init.ClockPrescaler = USART_PRESCALER_DIV1;
-  husart1.SlaveMode = USART_SLAVEMODE_DISABLE;
-  if (HAL_USART_Init(&husart1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_USARTEx_SetTxFifoThreshold(&husart1, USART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_USARTEx_SetRxFifoThreshold(&husart1, USART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_USARTEx_DisableFifoMode(&husart1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USART1_Init 2 */
-
-  /* USER CODE END USART1_Init 2 */
-
-}
-
-/**
   * Enable DMA controller clock
   */
 static void MX_DMA_Init(void)
@@ -747,12 +495,6 @@ static void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pin : MODE_IN_Pin */
-  GPIO_InitStruct.Pin = MODE_IN_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
-  HAL_GPIO_Init(MODE_IN_GPIO_Port, &GPIO_InitStruct);
-
   /*Configure GPIO pin : HUMIDITY_DRIVE_Pin */
   GPIO_InitStruct.Pin = HUMIDITY_DRIVE_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
@@ -785,42 +527,6 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-/* USER CODE BEGIN 4 */
-void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
-    if (hadc->Instance == ADC1) {
-        latest_adc_value = adc_buffer[ADC_BUFFER_SIZE - 1];
-        
-        // Apply high-pass filter and update sliding window min/max
-        float filtered_value = highpass_filter_uart(latest_adc_value);
-        latest_filtered_value = filtered_value;
-        update_sliding_minmax(filtered_value);
-        process_trigger(filtered_value);
-    }
-}
-
-void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc) {
-    if (hadc->Instance == ADC1) {
-        latest_adc_value = adc_buffer[ADC_BUFFER_SIZE/2 - 1];
-        
-        // Apply high-pass filter and update sliding window min/max
-        float filtered_value = highpass_filter_uart(latest_adc_value);
-        latest_filtered_value = filtered_value;
-        update_sliding_minmax(filtered_value);
-        process_trigger(filtered_value);
-    }
-}
-
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
-    if (htim->Instance == TIM2) {
-        update_lcd_flag = 1;
-        HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-    }
-    else if (htim->Instance == TIM3) {
-        update_usb_flag = 1;
-        // Send "Crikey" over USART every second
-        HAL_USART_Transmit(&husart1, (uint8_t*)"Crikey\r\n", 8, HAL_MAX_DELAY);
-    }
-}
 
 /* USER CODE END 4 */
 

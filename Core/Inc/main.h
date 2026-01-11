@@ -57,8 +57,6 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define MODE_IN_Pin GPIO_PIN_0
-#define MODE_IN_GPIO_Port GPIOB
 #define HUMIDITY_DRIVE_Pin GPIO_PIN_15
 #define HUMIDITY_DRIVE_GPIO_Port GPIOB
 #define LED_Pin GPIO_PIN_6
