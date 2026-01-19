@@ -22,6 +22,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "ssd1306.h"
+#include <string.h>
 
 /* USER CODE END Includes */
 
@@ -48,12 +50,17 @@ I2C_HandleTypeDef hi2c1;
 
 RTC_HandleTypeDef hrtc;
 
-SPI_HandleTypeDef hspi1;
-
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
+TIM_HandleTypeDef htim6;
 
 /* USER CODE BEGIN PV */
+char display_text[20] = "CrikeyCon";
+uint8_t pdm_tx_buffer[64];
+uint8_t pdm_rx_buffer[64];
+volatile uint16_t pdm_data_ready = 0;
+uint8_t btn1_prev = 1;
+uint8_t btn2_prev = 1;
 
 /* USER CODE END PV */
 
@@ -63,10 +70,10 @@ static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_I2C1_Init(void);
-static void MX_SPI1_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_RTC_Init(void);
+static void MX_TIM6_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -108,13 +115,44 @@ int main(void)
   MX_DMA_Init();
   MX_ADC1_Init();
   MX_I2C1_Init();
-  MX_SPI1_Init();
   MX_TIM2_Init();
   MX_USB_Device_Init();
   MX_TIM3_Init();
   MX_RTC_Init();
+  MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
+  // Initialize LCD first
+  SSD1306_Init(&hi2c1);
+  SSD1306_WriteString(0, 0, display_text);
+  SSD1306_UpdateScreen();
 
+	 SSD1306_Clear();
+  SSD1306_WriteString(0, 0, "Manual PDM");
+  SSD1306_UpdateScreen();
+  
+  // Configure PA5 as GPIO output for PDM clock
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  GPIO_InitStruct.Pin = GPIO_PIN_5;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+  
+  // Configure PA6 as GPIO input for PDM data
+  GPIO_InitStruct.Pin = GPIO_PIN_6;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+  
+  // Start timer for PDM sampling
+  HAL_TIM_Base_Start_IT(&htim2);
+  
+  // Start TIM3 for LED blinking
+  HAL_TIM_Base_Start_IT(&htim3);
+  
+  // Start TIM6 for PDM sampling
+  HAL_TIM_Base_Start_IT(&htim6);
+  
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -124,6 +162,53 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    // Check if we have PDM data
+    if (pdm_data_ready >= 8) {
+      // Simple PDM processing - count 1s in first 8 bytes
+      uint8_t count = 0;
+      for(int i = 0; i < 8; i++) {
+        for(int bit = 0; bit < 8; bit++) {
+          if(pdm_rx_buffer[i] & (1 << bit)) count++;
+        }
+      }
+      
+      // Display audio level
+      if(count > 40) {
+        strcpy(display_text, "LOUD");
+      } else if(count > 20) {
+        strcpy(display_text, "MED");
+      } else {
+        strcpy(display_text, "QUIET");
+      }
+      SSD1306_Clear();
+      SSD1306_WriteString(0, 0, display_text);
+      SSD1306_UpdateScreen();
+      
+      // Reset for next batch
+      pdm_data_ready = 0;
+    }
+    
+    HAL_Delay(10);
+    // Check button 1
+    uint8_t btn1_current = HAL_GPIO_ReadPin(USR_BTN_1_GPIO_Port, USR_BTN_1_Pin);
+    if (btn1_prev == 1 && btn1_current == 0) {
+      strcpy(display_text, "Button 1");
+      SSD1306_Clear();
+      SSD1306_WriteString(0, 0, display_text);
+      SSD1306_UpdateScreen();
+    }
+    btn1_prev = btn1_current;
+
+    // Check button 2
+    uint8_t btn2_current = HAL_GPIO_ReadPin(USR_BTN_2_GPIO_Port, USR_BTN_2_Pin);
+    if (btn2_prev == 1 && btn2_current == 0) {
+      strcpy(display_text, "Button 2");
+      SSD1306_Clear();
+      SSD1306_WriteString(0, 0, display_text);
+      SSD1306_UpdateScreen();
+    }
+    btn2_prev = btn2_current;
+    
   }
   /* USER CODE END 3 */
 }
@@ -324,46 +409,6 @@ static void MX_RTC_Init(void)
 }
 
 /**
-  * @brief SPI1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_SPI1_Init(void)
-{
-
-  /* USER CODE BEGIN SPI1_Init 0 */
-
-  /* USER CODE END SPI1_Init 0 */
-
-  /* USER CODE BEGIN SPI1_Init 1 */
-
-  /* USER CODE END SPI1_Init 1 */
-  /* SPI1 parameter configuration*/
-  hspi1.Instance = SPI1;
-  hspi1.Init.Mode = SPI_MODE_MASTER;
-  hspi1.Init.Direction = SPI_DIRECTION_2LINES;
-  hspi1.Init.DataSize = SPI_DATASIZE_4BIT;
-  hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-  hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
-  hspi1.Init.NSS = SPI_NSS_SOFT;
-  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
-  hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
-  hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
-  hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
-  hspi1.Init.CRCPolynomial = 7;
-  hspi1.Init.CRCLength = SPI_CRC_LENGTH_DATASIZE;
-  hspi1.Init.NSSPMode = SPI_NSS_PULSE_ENABLE;
-  if (HAL_SPI_Init(&hspi1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN SPI1_Init 2 */
-
-  /* USER CODE END SPI1_Init 2 */
-
-}
-
-/**
   * @brief TIM2 Initialization Function
   * @param None
   * @retval None
@@ -428,18 +473,12 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 1 */
   htim3.Instance = TIM3;
-  htim3.Init.Prescaler = 0;
+  htim3.Init.Prescaler = 31999;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim3.Init.Period = 65535;
+  htim3.Init.Period = 999;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sSlaveConfig.SlaveMode = TIM_SLAVEMODE_EXTERNAL1;
-  sSlaveConfig.InputTrigger = TIM_TS_ITR1;
-  if (HAL_TIM_SlaveConfigSynchro(&htim3, &sSlaveConfig) != HAL_OK)
   {
     Error_Handler();
   }
@@ -452,6 +491,44 @@ static void MX_TIM3_Init(void)
   /* USER CODE BEGIN TIM3_Init 2 */
 
   /* USER CODE END TIM3_Init 2 */
+
+}
+
+/**
+  * @brief TIM6 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM6_Init(void)
+{
+
+  /* USER CODE BEGIN TIM6_Init 0 */
+
+  /* USER CODE END TIM6_Init 0 */
+
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM6_Init 1 */
+
+  /* USER CODE END TIM6_Init 1 */
+  htim6.Instance = TIM6;
+  htim6.Init.Prescaler = 16;
+  htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim6.Init.Period = 1;
+  htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim6, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM6_Init 2 */
+
+  /* USER CODE END TIM6_Init 2 */
 
 }
 
@@ -490,10 +567,26 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(MIC_CLK_GPIO_Port, MIC_CLK_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(HUMIDITY_DRIVE_GPIO_Port, HUMIDITY_DRIVE_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin : MIC_CLK_Pin */
+  GPIO_InitStruct.Pin = MIC_CLK_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(MIC_CLK_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : MIC_SIG_Pin */
+  GPIO_InitStruct.Pin = MIC_SIG_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(MIC_SIG_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pin : HUMIDITY_DRIVE_Pin */
   GPIO_InitStruct.Pin = HUMIDITY_DRIVE_Pin;
@@ -509,11 +602,11 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(LED_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : PC7 */
-  GPIO_InitStruct.Pin = GPIO_PIN_7;
+  /*Configure GPIO pin : USR_BTN_2_Pin */
+  GPIO_InitStruct.Pin = USR_BTN_2_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+  HAL_GPIO_Init(USR_BTN_2_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pin : USR_BTN_1_Pin */
   GPIO_InitStruct.Pin = USR_BTN_1_Pin;
@@ -527,7 +620,37 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
+  if (htim->Instance == TIM3) {
+    HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+  }
+  else if (htim->Instance == TIM6) {
+    // Toggle PDM clock at 1.88 MHz
+    HAL_GPIO_TogglePin(MIC_CLK_GPIO_Port, MIC_CLK_Pin);
+    
+    // Read PDM data on rising edge
+    static uint8_t bit_count = 0;
+    static uint8_t current_byte = 0;
+    
+    if (HAL_GPIO_ReadPin(MIC_CLK_GPIO_Port, MIC_CLK_Pin) == GPIO_PIN_SET) {
+      // Rising edge - sample data
+      if (HAL_GPIO_ReadPin(MIC_SIG_GPIO_Port, MIC_SIG_Pin) == GPIO_PIN_SET) {
+        current_byte |= (1 << bit_count);
+      }
+      
+      bit_count++;
+      if (bit_count >= 8) {
+        // Store completed byte
+        if (pdm_data_ready < 64) {
+          pdm_rx_buffer[pdm_data_ready] = current_byte;
+          pdm_data_ready++;
+        }
+        bit_count = 0;
+        current_byte = 0;
+      }
+    }
+  }
+}
 /* USER CODE END 4 */
 
 /**
